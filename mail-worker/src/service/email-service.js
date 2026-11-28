@@ -395,6 +395,9 @@ const emailService = {
 			throw new BizError(error.message);
 		}
 
+		const copyContent = allInternal && c.env.recipient_copies
+			? { html, text, attachments: [...imageDataList, ...attachments], sendType, messageId: emailRow.messageId }
+			: null;
 		imageDataList = imageDataList.map(item => ({...item, contentId: `<${item.contentId}>`}))
 
 		//把图片标签cid标签切换会通用url
@@ -455,7 +458,32 @@ const emailService = {
 
 		//如果全是站内接收方，直接写入数据库
 		if (allInternal) {
-			await this.HandleOnSiteEmail(c, receiveEmail, emailResult, attList);
+			const delivered = await this.HandleOnSiteEmail(c, receiveEmail, emailResult, attList);
+			if (copyContent) {
+				const copied = new Set();
+				for (const address of delivered) {
+					const to = c.env.recipient_copies[address.toLowerCase()];
+					if (typeof to !== 'string' || !to || to.toLowerCase() === address.toLowerCase() || copied.has(to)) continue;
+					try {
+						const copy = { ...copyContent, accountEmail: accountRow.email, name, subject, receiveEmail: [to] };
+						let result;
+						if (useCloudflareEmail) {
+							result = await this.sendByCloudflareEmail(c, copy);
+						} else {
+							if (!resendToken) {
+								copy.accountEmail = address;
+								copy.name = accountRow.email;
+								copy.replyTo = accountRow.email;
+							}
+							result = await this.sendByResend(resendToken || resendTokens[emailUtils.getDomain(address)], copy);
+						}
+						if (result.error) throw new Error(result.error.message);
+						copied.add(to);
+					} catch (error) {
+						console.error('Internal recipient copy failed', error);
+					}
+				}
+			}
 		}
 
 		const dateStr = dayjs().format('YYYY-MM-DD');
@@ -527,6 +555,7 @@ const emailService = {
 			};
 		}
 
+		if (params.replyTo) sendForm.replyTo = params.replyTo;
 		return await resend.emails.send(sendForm);
 	},
 
@@ -771,6 +800,7 @@ const emailService = {
 		}
 
 		await orm(c).update(email).set({ status, message: message }).where(eq(email.emailId, sendEmailData.emailId)).run();
+		return receiveEmailList.filter(row => row.status === emailConst.status.RECEIVE).map(row => row.toEmail);
 
 	},
 

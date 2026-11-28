@@ -158,6 +158,19 @@ export async function email(message, env, ctx) {
 
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
 
+		// Optional JSON binding mapping exact envelope recipients to verified destinations.
+		const recipientCopies = env.recipient_copies;
+		const recipient = message.to.toLowerCase();
+		const copyTo = recipientCopies && Object.hasOwn(recipientCopies, recipient)
+			? recipientCopies[recipient]
+			: undefined;
+		if (account && typeof copyTo === 'string' && copyTo && copyTo.toLowerCase() !== recipient) {
+			try {
+				await message.forward(copyTo);
+			} catch (error) {
+				console.error('Recipient copy failed', error);
+			}
+		}
 
 		if (ruleType === settingConst.ruleType.RULE) {
 

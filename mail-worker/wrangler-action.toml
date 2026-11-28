@@ -1,6 +1,8 @@
 name = "${NAME}"
 main = "src/index.js"
 compatibility_date = "2025-06-04"
+# Keep dashboard-managed recipient mappings when deploying through GitHub Actions.
+keep_vars = true
 
 [observability]
 enabled = true
