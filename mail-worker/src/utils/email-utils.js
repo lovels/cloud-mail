@@ -2,6 +2,14 @@ import { parseHTML } from 'linkedom';
 
 const emailUtils = {
 
+	recipientCopyTarget(env, address) {
+		const recipient = address.toLowerCase();
+		const rules = env.recipient_copies;
+		const target = rules && Object.hasOwn(rules, recipient) && rules[recipient];
+		return typeof target === 'string' && target.trim().toLowerCase() !== recipient
+			? target.trim().toLowerCase() : '';
+	},
+
 	getDomain(email) {
 		if (typeof email !== 'string') return '';
 		const parts = email.split('@');

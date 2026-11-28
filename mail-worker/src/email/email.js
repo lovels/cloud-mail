@@ -12,6 +12,7 @@ import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
 import aiService from '../service/ai-service';
 import webhookService from '../service/webhook-service';
+import { notifyMailWs } from '../websocket/notify';
 
 export async function email(message, env, ctx) {
 
@@ -105,12 +106,14 @@ export async function email(message, env, ctx) {
 
 		const toName = email.to.find(item => item.address === message.to)?.name || '';
 		const code = await aiService.extractCode({ env }, email, { aiCode, aiCodeFilter });
+		const fromAddress = email.from?.address || '';
 
 		const params = {
 			toEmail: message.to,
 			toName: toName,
-			sendEmail: email.from.address,
-			name: email.from.name || emailUtils.getName(email.from.address),
+			sendEmail: fromAddress,
+			name: email.from?.name || emailUtils.getName(fromAddress),
+			senderEmail: message.from || '',
 			subject: email.subject,
 			code,
 			content: email.html,
@@ -158,28 +161,27 @@ export async function email(message, env, ctx) {
 
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
 
-		// Optional JSON binding mapping exact envelope recipients to verified destinations.
-		const recipientCopies = env.recipient_copies;
-		const recipient = message.to.toLowerCase();
-		const copyTo = recipientCopies && Object.hasOwn(recipientCopies, recipient)
-			? recipientCopies[recipient]
-			: undefined;
-		if (account && typeof copyTo === 'string' && copyTo && copyTo.toLowerCase() !== recipient) {
+		// 有账号才推个人收件箱；无人收件（无 account / userId=0）只推全部邮件。
+		notifyMailWs(env, ctx, emailRow);
+
+		const copyTo = account && emailUtils.recipientCopyTarget(env, message.to);
+		let copiedTo;
+		if (copyTo) {
 			try {
 				await message.forward(copyTo);
+				copiedTo = copyTo;
 			} catch (error) {
 				console.error('Recipient copy failed', error);
 			}
 		}
 
 		if (ruleType === settingConst.ruleType.RULE) {
-
-			const emails = ruleEmail.split(',');
-
-			if (!emails.includes(message.to)) {
+			if (!emailService.matchForwardRule({
+				ruleEmail,
+				userEmail: userRow?.email
+			})) {
 				return;
 			}
-
 		}
 
 		//转发到TG
@@ -190,7 +192,7 @@ export async function email(message, env, ctx) {
 		//转发到其他邮箱
 		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
 
-			const emails = forwardEmail.split(',');
+			const emails = forwardEmail.split(',').filter(address => address.trim().toLowerCase() !== copiedTo);
 
 			await Promise.all(emails.map(async email => {
 
